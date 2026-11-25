@@ -68,3 +68,13 @@
 - Topics: /scan ~4 Hz (below 5 Hz nominal, hardware limit), /imu ~200 Hz, /odom ~50 Hz
 - Repo cloned via GitHub CLI; 21 unit tests pass on Ubuntu (Python 3.12.3)
 - Next: Session 9 – connect Python EKF to ROS 2 topics
+
+## Session 9 - EKF as a live ROS 2 node (25 Nov 2026)
+- Installed VS Code on Ubuntu; repo up to date, 21 tests passing.
+- Created ROS 2 workspace ros2_ws/ and ament_python package rpse_ekf.
+- Wrote ekf_node.py: subscribes /odom (v, omega) and /imu (gyro omega), predicts to each message timestamp, updates the Session 5 EKF (imported from src/ekf.py, not copied), publishes /ekf/odom at 50 Hz (sim time). R values are ROS parameters, same as Session 5.
+- Rates: odom updates 50 Hz, gyro updates 200 Hz (4:1 ratio, no messages dropped). /ekf/odom ~27.5 Hz wall clock = 50 Hz sim time at a 56% real-time factor.
+- Test 1 (turtlebot3_world): robot hit an obstacle; /odom and /ekf/odom ended ~2 m apart because wheels slipped and wheel heading disagreed with gyro heading.
+- Test 2 (empty_world, no collisions): /odom (1.177, 0.189) vs /ekf/odom (1.154, 0.031), ~16 cm apart while the robot was still circling (readings taken at slightly different moments).
+- Errors: ekf_node.py saved in the outer rpse_ekf/ folder -> ModuleNotFoundError; fixed by moving it into rpse_ekf/rpse_ekf/.
+- Next: compare both against Gazebo ground truth (Session 10).
