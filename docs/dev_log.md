@@ -91,3 +91,13 @@
 - Finding: Gazebo's wheel odometry is near-perfect without collisions, so robustness must be tested by injecting noise and faults (Session 14). Collisions (Session 9) are the only real error source seen so far.
 - Errors: Step 15 file not saved at first (old results reprinted); fixed by re-pasting and checking with grep.
 - Next: Session 11 - LiDAR scan matching.
+
+## Session 11 - LiDAR scan matching (28 Nov 2026)
+- /scan: 360 beams (1 deg), range 0.12-3.5 m, inf = nothing in range, 1-2 cm noise. LiDAR at x = -0.032 m (3.2 cm behind the turning centre), from tf2_echo base_footprint base_scan.
+- New src/icp.py (NumPy only): scan_to_points, point-to-line ICP (normals from 5 nearest neighbours, pairs > 0.3 m rejected, linearised least squares), compose/relative. Plain point-to-point ICP was biased (~6 mm, 0.4 deg) by the gaps between LiDAR dots, so point-to-line was used. New tests/test_icp.py: 7 tests, 28 passed in total.
+- New ROS node scan_matcher.py (rpse_ekf): publishes /scan_odom (~5 Hz), sensor-data QoS on /scan, 120-250 ms per match on this laptop with Gazebo running.
+- Problem 1: matching every scan to the previous one drifted ~5 cm in a minute while standing still. Fix: keyframes (new reference only after 10 cm or 10 deg). Drift while still: none (+-3 mm, +-0.1 deg over 80 s); gap to /odom after a drive 9 cm -> 1.3 cm.
+- Recorder: added scan_t, scan_x, scan_y, scan_theta. analyze_ros_run.py scores /scan_odom at its own scan times against ground truth interpolated to those times.
+- Runs in turtlebot3_world (robot is still entry 0 = burger). Before contact (run1, first 42 s, 1.0 m): /odom 0.02 cm, EKF 0.02 cm, scan matching 0.76 cm RMSE (2.2 cm after 1 m).
+- Problem 2: both run1 and run2 had collisions (wheels slipped). With the /odom guess, scan matching jumped to a 53 deg heading error at the moment of impact (run2) because raw /odom heading was ~40 deg wrong. Fix: guess from /ekf/odom (gyro heading) and reject matches that turn > 15 deg differently from the guess.
+- Run3 (collision, fixed): final error /odom 68.6 cm, EKF 69.9 cm, scan matching 2.9 cm; heading RMSE 30.7 / 0.43 / 0.18 deg; 706 matches, 0
