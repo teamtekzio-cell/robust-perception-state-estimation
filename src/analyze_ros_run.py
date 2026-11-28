@@ -7,6 +7,8 @@ Reads the CSV written by the ROS 2 gt_recorder node, corrects the ground truth f
 the offset between Gazebo's model point and the robot's turning centre (from
 calibrate_gt_offset.py; skip with --raw), moves it into the robot's start frame,
 trims the idle start, and scores /odom and the EKF with the Sessions 4-6 metrics.
+Session 11: if the run has scan matching columns (scan_t, scan_x, ...), /scan_odom is
+scored too, at its own scan times, against the ground truth interpolated to those times.
 """
 import json
 import sys
@@ -41,6 +43,28 @@ def to_start_frame(x, y, th):
     return c * dx - s * dy, s * dx + c * dy, np.arctan2(np.sin(th - th0), np.cos(th - th0))
 
 
+def gt_at(times, gt):
+    """Ground truth interpolated to the given times (heading unwrapped first)."""
+    th = np.unwrap(gt.theta.to_numpy())
+    th_i = np.interp(times, gt.t, th)
+    return pd.DataFrame({"t": times, "x": np.interp(times, gt.t, gt.x),
+                         "y": np.interp(times, gt.t, gt.y),
+                         "theta": np.arctan2(np.sin(th_i), np.cos(th_i))})
+
+
+def scan_estimate(d, gt):
+    """/scan_odom at its own scan times (one row per scan) and the matching ground truth."""
+    if "scan_t" not in d.columns:
+        return None, None
+    s = d[np.isfinite(d.scan_t)].drop_duplicates("scan_t")
+    s = s[(s.scan_t >= gt.t.iloc[0]) & (s.scan_t <= gt.t.iloc[-1])]
+    if len(s) < 2:
+        return None, None
+    est = pd.DataFrame({"t": s.scan_t.to_numpy(), "x": s.scan_x.to_numpy(),
+                        "y": s.scan_y.to_numpy(), "theta": s.scan_theta.to_numpy()})
+    return est, gt_at(est.t.to_numpy(), gt)
+
+
 def main(csv_path, raw=False):
     csv_path = Path(csv_path)
     d = pd.read_csv(csv_path)
@@ -73,7 +97,13 @@ def main(csv_path, raw=False):
     tag = "raw" if raw else "corrected"
     print(f"Run: {csv_path.name} | {len(d)} rows | {duration:.1f} s sim time | "
           f"{distance:.2f} m driven | GT offset {tag}: bx={bx*100:.2f} cm, by={by*100:.2f} cm")
-    rows = [{"method": name, **summary(est, gt)} for name, est in estimates.items()]
+    references = {name: gt for name in estimates}          # 50 Hz rows use the row-by-row truth
+    scan_est, scan_gt = scan_estimate(d, gt)
+    if scan_est is not None:
+        name = "Scan matching (LiDAR)"
+        estimates[name], references[name] = scan_est, scan_gt
+        print(f"Scan matching: {len(scan_est)} scans scored at their own times")
+    rows = [{"method": name, **summary(est, references[name])} for name, est in estimates.items()]
     table = pd.DataFrame(rows)
     print(table.round(4).to_string(index=False))
     suffix = "_raw" if raw else ""
@@ -86,8 +116,8 @@ def main(csv_path, raw=False):
     ax1.plot(gt.x, gt.y, "k-", lw=2.5, label="Ground truth (Gazebo)")
     for name, est in estimates.items():
         ax1.plot(est.x, est.y, "--", lw=1.5, label=name)
-        e = errors_over_time(est, gt)
-        ax2.plot(e.t - e.t.iloc[0], e.pos_err * 100, label=name)
+        e = errors_over_time(est, references[name])
+        ax2.plot(e.t - gt.t.iloc[0], e.pos_err * 100, label=name)
     ax1.set_xlabel("x (m)"); ax1.set_ylabel("y (m)"); ax1.set_title(f"Paths (start frame, GT {tag})")
     ax1.axis("equal"); ax1.grid(True); ax1.legend()
     ax2.set_xlabel("time (s, sim)"); ax2.set_ylabel("position error (cm)")

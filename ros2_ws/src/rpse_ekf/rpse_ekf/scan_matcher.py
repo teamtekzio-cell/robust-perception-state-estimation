@@ -4,13 +4,18 @@ scan_matcher.py - LiDAR scan matching as a ROS 2 node (Session 11).
 For every new /scan:
   1. turn the ranges into points in the robot frame (LiDAR offset applied),
   2. match them to the current KEYFRAME (a stored reference scan) with point-to-line
-     ICP (src/icp.py), starting from the wheel odometry's movement since that keyframe,
+     ICP (src/icp.py), starting from the movement since that keyframe reported by the
+     guess source (default /ekf/odom: wheel speed + gyro heading),
   3. pose = keyframe pose + matched movement; publish it on /scan_odom (nav_msgs/Odometry).
 A new keyframe is taken only once the robot has moved more than kf_dist or turned more
 than kf_angle. Matching against a fixed keyframe (instead of every previous scan) stops
 small per-match errors from piling up, so the pose does not drift while standing still.
-If a match is poor (too few matched points or a large fit error), the wheel guess is
-used for that step instead, the failure is counted, and a new keyframe is taken.
+If a match is poor (too few matched points, a large fit error, or a turn that disagrees
+with the guess by more than max_turn_diff), the guess is used for that step instead,
+the failure is counted, and a new keyframe is taken.
+Why the EKF as the guess (Session 11 finding): when the wheels slip in a collision, raw
+/odom can be wrong by 40 deg in heading; starting ICP there made it lock onto a wrong match.
+The EKF's heading comes from the gyro, which measures the real rotation.
 """
 import math
 import os
@@ -45,7 +50,9 @@ class ScanMatcher(Node):
         self.declare_parameter('max_pair_dist', 0.3)     # m: ignore pairs further apart than this
         self.declare_parameter('min_pairs', 50)          # a good match needs at least this many pairs
         self.declare_parameter('max_rmse', 0.05)         # m: and a fit error below this
-        self.declare_parameter('use_odom_guess', True)   # start ICP from the wheel movement
+        self.declare_parameter('use_odom_guess', True)   # start ICP from the guess source's movement
+        self.declare_parameter('guess_topic', '/ekf/odom')   # or '/odom' for raw wheels
+        self.declare_parameter('max_turn_diff_deg', 15.0)    # reject matches that turn this much more than the guess
         self.declare_parameter('kf_dist', 0.10)          # m: new keyframe after moving this far
         self.declare_parameter('kf_angle_deg', 10.0)     # deg: or after turning this much
         self.lidar_x = self.get_parameter('lidar_x').value
@@ -53,25 +60,28 @@ class ScanMatcher(Node):
         self.min_pairs = self.get_parameter('min_pairs').value
         self.max_rmse = self.get_parameter('max_rmse').value
         self.use_guess = self.get_parameter('use_odom_guess').value
+        self.guess_topic = self.get_parameter('guess_topic').value
+        self.max_turn_diff = math.radians(self.get_parameter('max_turn_diff_deg').value)
         self.kf_dist = self.get_parameter('kf_dist').value
         self.kf_angle = math.radians(self.get_parameter('kf_angle_deg').value)
 
         self.pose = np.zeros(3)          # current scan-matching pose (x, y, theta)
         self.kf_points = None            # keyframe scan as points
         self.kf_pose = None              # scan-matching pose at the keyframe
-        self.kf_odom = None              # wheel odometry pose at the keyframe
-        self.odom = None                 # latest wheel odometry pose
+        self.kf_odom = None              # guess-source pose at the keyframe
+        self.odom = None                 # latest pose from the guess source
         self.n_kf = 0
         self.n_ok = 0
         self.n_fail = 0
         self.pairs_sum = 0
         self.ms_sum = 0.0
 
-        self.create_subscription(Odometry, '/odom', self.on_odom, 10)
+        self.create_subscription(Odometry, self.guess_topic, self.on_odom, 10)
         self.create_subscription(LaserScan, '/scan', self.on_scan, qos_profile_sensor_data)
         self.pub = self.create_publisher(Odometry, '/scan_odom', 10)
         self.create_timer(2.0, self.report)
-        self.get_logger().info(f'Scan matcher started (lidar_x={self.lidar_x} m), ICP from {RPSE_SRC}')
+        self.get_logger().info(f'Scan matcher started (lidar_x={self.lidar_x} m, guess from '
+                               f'{self.guess_topic}), ICP from {RPSE_SRC}')
 
     def on_odom(self, msg):
         p = msg.pose.pose
@@ -88,7 +98,7 @@ class ScanMatcher(Node):
             self.publish(msg.header.stamp)
             return
 
-        # Initial guess: how far the wheels say the robot moved since the keyframe
+        # Initial guess: how far the guess source says the robot moved since the keyframe
         if self.use_guess and odom_now is not None and self.kf_odom is not None:
             guess = relative(self.kf_odom, odom_now)
         else:
@@ -98,11 +108,13 @@ class ScanMatcher(Node):
         delta, info = icp(points, self.kf_points, init=guess, max_pair_dist=self.max_pair_dist)
         self.ms_sum += 1000 * (time.perf_counter() - t0)
 
-        good = info['pairs'] >= self.min_pairs and info['rmse'] < self.max_rmse
+        turn_diff = abs(math.remainder(delta[2] - guess[2], 2 * math.pi))
+        good = (info['pairs'] >= self.min_pairs and info['rmse'] < self.max_rmse
+                and turn_diff < self.max_turn_diff)
         if good:
             self.n_ok += 1
             self.pairs_sum += info['pairs']
-        else:                                             # poor match: fall back to the wheels
+        else:                                             # poor match: fall back to the guess
             delta = guess
             self.n_fail += 1
 
