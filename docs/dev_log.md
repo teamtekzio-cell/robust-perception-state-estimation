@@ -78,3 +78,16 @@
 - Test 2 (empty_world, no collisions): /odom (1.177, 0.189) vs /ekf/odom (1.154, 0.031), ~16 cm apart while the robot was still circling (readings taken at slightly different moments).
 - Errors: ekf_node.py saved in the outer rpse_ekf/ folder -> ModuleNotFoundError; fixed by moving it into rpse_ekf/rpse_ekf/.
 - Next: compare both against Gazebo ground truth (Session 10).
+
+## Session 10 - Ground truth from Gazebo and accuracy measurement (28 Nov 2026)
+- Found Gazebo's true pose on /world/default/dynamic_pose/info (entry 0 = "burger", sim-time stamps).
+- Bridged it to ROS: ros2 run ros_gz_bridge parameter_bridge "/world/default/dynamic_pose/info@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V" --ros-args -r /world/default/dynamic_pose/info:=/ground_truth/poses (~58 Hz). The bridge drops names and timestamps, so the recorder takes entry 0 and uses the latest true pose at each EKF message.
+- New ROS node gt_recorder.py (rpse_ekf): writes t, ground truth, /odom and /ekf/odom to one CSV at 50 Hz sim time. Added tf2_msgs dependency.
+- New src/analyze_ros_run.py: moves ground truth into the start frame, trims the idle start, scores with metrics.py, plots paths and error.
+- Runs (empty world): run1 straight + 63 deg turn (0.54 m), run2 straight + 173 deg turn (0.62 m), run3 spin on the spot (661 deg).
+- Raw errors 0.8-1.8 cm grew with the angle turned, not the distance (error / 2 sin(turn/2) = 0.89 and 0.90 cm in runs 1 and 2). Spin test: max "error" 1.80 cm while /odom said the robot had not moved.
+- Cause: Gazebo's model point is 0.90 cm sideways from the turning centre. New src/calibrate_gt_offset.py fits p_model = c + R(theta) b by least squares on run3: bx = 0.03 cm, by = 0.90 cm, residual 0.00 mm (saved in experiments/configs/gt_offset.json).
+- After correction (validated on runs 1 and 2, not used in calibration): position RMSE /odom 0.3 / 0.2 mm, EKF 0.2 / 0.5 mm; heading RMSE EKF 0.036 / 0.038 deg vs /odom 0.048 / 0.052 deg.
+- Finding: Gazebo's wheel odometry is near-perfect without collisions, so robustness must be tested by injecting noise and faults (Session 14). Collisions (Session 9) are the only real error source seen so far.
+- Errors: Step 15 file not saved at first (old results reprinted); fixed by re-pasting and checking with grep.
+- Next: Session 11 - LiDAR scan matching.
