@@ -1,0 +1,139 @@
+"""
+scan_matcher.py - LiDAR scan matching as a ROS 2 node (Session 11).
+
+For every new /scan:
+  1. turn the ranges into points in the robot frame (LiDAR offset applied),
+  2. match them to the previous scan with point-to-line ICP (src/icp.py), starting
+     from the wheel odometry's movement since the previous scan (the initial guess),
+  3. add the result to a running pose and publish it on /scan_odom (nav_msgs/Odometry).
+If a match is poor (too few matched points or a large fit error), the wheel guess is
+used for that step instead, and the failure is counted.
+"""
+import math
+import os
+import sys
+import time
+
+import numpy as np
+import rclpy
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from nav_msgs.msg import Odometry
+from sensor_msgs.msg import LaserScan
+
+# Reuse the tested ICP from the main project (src/icp.py) instead of copying it
+RPSE_SRC = os.environ.get(
+    'RPSE_SRC',
+    os.path.expanduser('~/projects/robust-perception-state-estimation/src'))
+sys.path.insert(0, RPSE_SRC)
+from icp import scan_to_points, icp, compose, relative  # noqa: E402
+
+
+def yaw_from_quat(q):
+    """Heading angle (rad) from a quaternion."""
+    return math.atan2(2.0 * (q.w * q.z + q.x * q.y),
+                      1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+
+
+class ScanMatcher(Node):
+    def __init__(self):
+        super().__init__('scan_matcher')
+        self.declare_parameter('lidar_x', -0.032)        # LiDAR 3.2 cm behind the turning centre
+        self.declare_parameter('max_pair_dist', 0.3)     # m: ignore pairs further apart than this
+        self.declare_parameter('min_pairs', 50)          # a good match needs at least this many pairs
+        self.declare_parameter('max_rmse', 0.05)         # m: and a fit error below this
+        self.declare_parameter('use_odom_guess', True)   # start ICP from the wheel movement
+        self.lidar_x = self.get_parameter('lidar_x').value
+        self.max_pair_dist = self.get_parameter('max_pair_dist').value
+        self.min_pairs = self.get_parameter('min_pairs').value
+        self.max_rmse = self.get_parameter('max_rmse').value
+        self.use_guess = self.get_parameter('use_odom_guess').value
+
+        self.pose = np.zeros(3)          # running scan-matching pose (x, y, theta)
+        self.prev_points = None          # previous scan as points
+        self.prev_odom = None            # wheel odometry pose at the previous scan
+        self.odom = None                 # latest wheel odometry pose
+        self.n_ok = 0
+        self.n_fail = 0
+        self.pairs_sum = 0
+        self.ms_sum = 0.0
+
+        self.create_subscription(Odometry, '/odom', self.on_odom, 10)
+        self.create_subscription(LaserScan, '/scan', self.on_scan, qos_profile_sensor_data)
+        self.pub = self.create_publisher(Odometry, '/scan_odom', 10)
+        self.create_timer(2.0, self.report)
+        self.get_logger().info(f'Scan matcher started (lidar_x={self.lidar_x} m), ICP from {RPSE_SRC}')
+
+    def on_odom(self, msg):
+        p = msg.pose.pose
+        self.odom = np.array([p.position.x, p.position.y, yaw_from_quat(p.orientation)])
+
+    def on_scan(self, msg):
+        points = scan_to_points(msg.ranges, msg.angle_min, msg.angle_increment,
+                                msg.range_min, msg.range_max, self.lidar_x)
+        odom_now = None if self.odom is None else self.odom.copy()
+
+        if self.prev_points is None:                      # first scan: just remember it
+            self.prev_points, self.prev_odom = points, odom_now
+            self.publish(msg.header.stamp)
+            return
+
+        # Initial guess: how far the wheels say the robot moved since the previous scan
+        if self.use_guess and odom_now is not None and self.prev_odom is not None:
+            guess = relative(self.prev_odom, odom_now)
+        else:
+            guess = np.zeros(3)
+
+        t0 = time.perf_counter()
+        delta, info = icp(points, self.prev_points, init=guess, max_pair_dist=self.max_pair_dist)
+        self.ms_sum += 1000 * (time.perf_counter() - t0)
+
+        if info['pairs'] >= self.min_pairs and info['rmse'] < self.max_rmse:
+            self.n_ok += 1
+            self.pairs_sum += info['pairs']
+        else:                                             # poor match: fall back to the wheels
+            delta = guess
+            self.n_fail += 1
+
+        self.pose = compose(self.pose, delta)
+        self.prev_points, self.prev_odom = points, odom_now
+        self.publish(msg.header.stamp)
+
+    def publish(self, stamp):
+        x, y, th = self.pose
+        out = Odometry()
+        out.header.stamp = stamp
+        out.header.frame_id = 'odom'
+        out.child_frame_id = 'base_footprint'
+        out.pose.pose.position.x = float(x)
+        out.pose.pose.position.y = float(y)
+        out.pose.pose.orientation.z = math.sin(th / 2)
+        out.pose.pose.orientation.w = math.cos(th / 2)
+        self.pub.publish(out)
+
+    def report(self):
+        n = self.n_ok + self.n_fail
+        if n == 0:
+            self.get_logger().info('waiting for scans ...')
+            return
+        x, y, th = self.pose
+        self.get_logger().info(
+            f'matches ok={self.n_ok} failed={self.n_fail} | '
+            f'avg pairs={self.pairs_sum / max(self.n_ok, 1):.0f} avg time={self.ms_sum / n:.0f} ms | '
+            f'x={x:.3f} y={y:.3f} theta={math.degrees(th):.1f} deg')
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = ScanMatcher()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.try_shutdown()
+
+
+if __name__ == '__main__':
+    main()

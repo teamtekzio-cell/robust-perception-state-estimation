@@ -26,6 +26,7 @@ setup(
         'console_scripts': [
             'ekf_node = rpse_ekf.ekf_node:main',
             'gt_recorder = rpse_ekf.gt_recorder:main',
+            'scan_matcher = rpse_ekf.scan_matcher:main',
         ],
     },
 )
