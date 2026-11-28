@@ -25,6 +25,7 @@ setup(
     entry_points={
         'console_scripts': [
             'ekf_node = rpse_ekf.ekf_node:main',
+            'gt_recorder = rpse_ekf.gt_recorder:main',
         ],
     },
 )
