@@ -1,0 +1,46 @@
+# robot_localization baseline (Session 13): two copies with the same sensors as our two EKFs.
+# Inputs come from cov_relay, so the measurement noise matches our EKF.
+# Only velocities are taken from the wheels and gyro (not Gazebo's own pose or orientation),
+# exactly as in our EKF. Process noise is left at robot_localization's defaults.
+
+rl_ekf:                      # wheels + gyro            (compare with our /ekf/odom)
+  ros__parameters:
+    frequency: 50.0
+    sensor_timeout: 0.5
+    two_d_mode: true
+    publish_tf: false        # Gazebo already publishes odom -> base_footprint
+    map_frame: map
+    odom_frame: odom
+    base_link_frame: base_footprint
+    world_frame: odom
+    odom0: /odom_cov
+    #              x      y      z      roll   pitch  yaw    vx     vy     vz     vroll  vpitch vyaw   ax     ay     az
+    odom0_config: [false, false, false, false, false, false, true,  false, false, false, false, true,  false, false, false]
+    odom0_queue_size: 10
+    imu0: /imu_cov
+    imu0_config:  [false, false, false, false, false, false, false, false, false, false, false, true,  false, false, false]
+    imu0_queue_size: 50
+    imu0_remove_gravitational_acceleration: false
+
+rl_fused:                    # wheels + gyro + LiDAR    (compare with our /ekf_fused/odom)
+  ros__parameters:
+    frequency: 50.0
+    sensor_timeout: 0.5
+    two_d_mode: true
+    publish_tf: false
+    map_frame: map
+    odom_frame: odom
+    base_link_frame: base_footprint
+    world_frame: odom
+    smooth_lagged_data: true # robot_localization's own handling of late measurements
+    history_length: 1.0
+    odom0: /odom_cov
+    odom0_config: [false, false, false, false, false, false, true,  false, false, false, false, true,  false, false, false]
+    odom0_queue_size: 10
+    imu0: /imu_cov
+    imu0_config:  [false, false, false, false, false, false, false, false, false, false, false, true,  false, false, false]
+    imu0_queue_size: 50
+    imu0_remove_gravitational_acceleration: false
+    odom1: /scan_odom_cov
+    odom1_config: [true,  true,  false, false, false, true,  false, false, false, false, false, false, false, false, false]
+    odom1_queue_size: 5
