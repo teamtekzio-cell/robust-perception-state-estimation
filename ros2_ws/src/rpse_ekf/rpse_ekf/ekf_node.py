@@ -11,7 +11,14 @@ Two copies run side by side in Session 12:
   ekf_fused  (wheels + gyro + LiDAR)  -> /ekf_fused/odom  (use_scan:=true, q_pos:=0.001)
 Keeping the guess from the copy WITHOUT the LiDAR avoids a loop in which the scan matcher
 would be started from an estimate that already contains its own earlier output.
+
+Delayed scans (Session 12 finding): a scan pose arrives 0.1-0.25 s after the scan was taken
+(ICP time). Using it as if it were "now" pulls the estimate back to where the robot was.
+With scan_delay_comp (default on) the node keeps a ~1.6 s history of its own poses, looks up
+where it thought it was at the scan's time, and moves the measurement forward by the motion
+since then: z_now = compose(z, relative(pose_at_scan_time, pose_now)).
 """
+import collections
 import math
 import os
 import sys
@@ -28,6 +35,7 @@ RPSE_SRC = os.environ.get(
     os.path.expanduser('~/projects/robust-perception-state-estimation/src'))
 sys.path.insert(0, RPSE_SRC)
 from ekf import EKF  # noqa: E402
+from icp import compose, relative  # noqa: E402
 
 
 def stamp_to_sec(stamp):
@@ -51,6 +59,7 @@ class EkfNode(Node):
         self.declare_parameter('var_scan_theta', math.radians(1.0) ** 2)  # (1 deg)^2
         self.declare_parameter('q_pos', 1e-6)     # unexplained motion (slip); 1e-3 when fusing scans
         self.declare_parameter('output_topic', '/ekf/odom')
+        self.declare_parameter('scan_delay_comp', True)   # move late scan poses forward to "now"
 
         self.R_odom = np.diag([self.get_parameter('var_v').value,
                                self.get_parameter('var_w_odom').value])
@@ -62,12 +71,15 @@ class EkfNode(Node):
                                self.get_parameter('var_scan_theta').value])
         q_pos = self.get_parameter('q_pos').value
         output_topic = self.get_parameter('output_topic').value
+        self.delay_comp = self.get_parameter('scan_delay_comp').value
 
         self.ekf = EKF(q_pos=q_pos)
         self.last_t = None      # time of the last predict step (s)
         self.n_odom = 0         # counters, shown in the log
         self.n_imu = 0
         self.n_scan = 0
+        self.history = collections.deque(maxlen=400)   # (t, [x, y, theta]): about 1.6 s at 250 msgs/s
+        self.delay_sum = 0.0
 
         self.create_subscription(Odometry, '/odom', self.on_odom, 10)
         self.create_subscription(Imu, '/imu', self.on_imu, 50)
@@ -106,6 +118,7 @@ class EkfNode(Node):
         if math.isfinite(v) and math.isfinite(w):     # ignore broken readings
             self.ekf.update_odometry(v, w, self.R_odom)
             self.n_odom += 1
+        self.history.append((self.last_t, self.ekf.s[:3].copy()))
         self.publish(msg.header.stamp)
 
     def on_imu(self, msg):
@@ -117,20 +130,26 @@ class EkfNode(Node):
         if math.isfinite(w):
             self.ekf.update_gyro(w, self.R_gyro)
             self.n_imu += 1
+        self.history.append((self.last_t, self.ekf.s[:3].copy()))
 
     def on_scan(self, msg):
-        """LiDAR pose. It arrives late (ICP takes 0.1-0.25 s), so it is never rejected as
-        too old: if it is older than the filter's time it is applied without predicting."""
+        """LiDAR pose, taken at msg time but arriving late (ICP takes 0.1-0.25 s)."""
         t = stamp_to_sec(msg.header.stamp)
-        if self.last_t is not None and t > self.last_t:
-            self.predict_to(t)
         p = msg.pose.pose
-        x, y = p.position.x, p.position.y
         q = p.orientation
-        th = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
-        if math.isfinite(x) and math.isfinite(y) and math.isfinite(th):
-            self.ekf.update_pose(x, y, th, self.R_scan)
-            self.n_scan += 1
+        z = np.array([p.position.x, p.position.y,
+                      math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))])
+        if not np.all(np.isfinite(z)):
+            return
+        if self.last_t is not None and t > self.last_t:
+            self.predict_to(t)                            # not late: just predict up to it
+        elif self.delay_comp and self.history:
+            # Late: where did we think we were at time t, and how far have we moved since?
+            t_old, pose_old = min(self.history, key=lambda h: abs(h[0] - t))
+            z = compose(z, relative(pose_old, self.ekf.s[:3]))
+            self.delay_sum += self.last_t - t
+        self.ekf.update_pose(z[0], z[1], z[2], self.R_scan)
+        self.n_scan += 1
 
     # ---------- PUBLISH the estimate ----------
     def publish(self, stamp):
@@ -154,8 +173,9 @@ class EkfNode(Node):
 
     def report(self):
         x, y, th, _, _ = self.ekf.s
+        delay = f' avg scan delay={1000 * self.delay_sum / self.n_scan:.0f} ms' if self.n_scan else ''
         self.get_logger().info(
-            f'odom updates={self.n_odom} gyro updates={self.n_imu} scan updates={self.n_scan} | '
+            f'odom updates={self.n_odom} gyro updates={self.n_imu} scan updates={self.n_scan}{delay} | '
             f'x={x:.3f} y={y:.3f} theta={math.degrees(th):.1f} deg')
 
 

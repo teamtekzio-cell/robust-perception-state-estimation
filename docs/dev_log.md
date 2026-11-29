@@ -101,3 +101,15 @@
 - Runs in turtlebot3_world (robot is still entry 0 = burger). Before contact (run1, first 42 s, 1.0 m): /odom 0.02 cm, EKF 0.02 cm, scan matching 0.76 cm RMSE (2.2 cm after 1 m).
 - Problem 2: both run1 and run2 had collisions (wheels slipped). With the /odom guess, scan matching jumped to a 53 deg heading error at the moment of impact (run2) because raw /odom heading was ~40 deg wrong. Fix: guess from /ekf/odom (gyro heading) and reject matches that turn > 15 deg differently from the guess.
 - Run3 (collision, fixed): final error /odom 68.6 cm, EKF 69.9 cm, scan matching 2.9 cm; heading RMSE 30.7 / 0.43 / 0.18 deg; 706 matches, 0
+
+
+## Session 12 - LiDAR scan matching fused into the EKF (29 Nov 2026)
+- ekf.py: new update_pose(x, y, theta, R) with wrapped heading innovation. 3 new tests (31 passed).
+- src/sim_scan_fusion.py (offline, 20 s): robot stuck with wheels slipping at 0.05 m/s. No scan fusion 100 cm; scan fusion with q_pos 1e-6 27 cm, 1e-4 4.9 cm, 1e-3 2.0 cm, 1e-2 1.2 cm. Normal driving 0.3 cm without scans, ~1.5 cm with (follows scan drift). Chosen q_pos = 1e-3 for the fused EKF.
+- ekf_node.py: parameters use_scan, scan_topic, var_scan_xy (2 cm)^2, var_scan_theta (1 deg)^2, q_pos, output_topic, scan_delay_comp. Two copies run together: ekf_node (wheels + gyro, /ekf/odom, also the scan matcher's guess) and ekf_fused (-r __node:=ekf_fused, use_scan, q_pos 0.001, /ekf_fused/odom). Guess from the non-LiDAR copy avoids a feedback loop.
+- Finding: scan poses arrive ~100-140 ms late (ICP time). Using them as "now" made the fused EKF lag (run1: 1-2 cm spikes while moving, 0.65 cm vs 0.46 cm for scan matching). Fix: ~1.6 s pose history, measurement moved forward by compose(z, relative(pose_at_scan_time, pose_now)). Offline 0.77 -> 0.33 cm; run3: fused 1.19 cm = scan 1.18 cm, no spikes.
+- Recorder: fused_x, fused_y, fused_theta columns. analyze_ros_run.py scores the fused EKF when present.
+- Runs (position RMSE, cm; /odom, EKF, scan, fused): run1 clean 0.02/0.03/0.46/0.65; run2 turning (named collision but no contact, renamed) 0.02/0.03/2.96/2.94; run3 clean + delay comp 0.02/0.03/1.18/1.19; run4 (planned collision, no contact) 0.02/0.02/3.34/3.33; run5 reversed into the wall 40.7/35.5/22.5/22.2 (final 62.0/51.3/27.3/28.7).
+- Run5: at contact the robot was spun ~260 deg by the wall while the wheels reported no turn; the gyro saw it but the EKF heading lagged 25-35 deg (wheels vs gyro conflict), which misled the scan matcher's guess. Fusion halves the wheel error but a sensor conflict is not detected -> Session 15.
+- Session 11 run3 CSV had kept recording after the first scoring; the committed 243.7 s version is now official (scan 2.64 cm / 0.12 deg / final 2.76 cm vs /odom 68.6 cm, EKF 69.9 cm).
+- Next: Session 13 - robot_localization baseline.
