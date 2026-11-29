@@ -1,9 +1,16 @@
 """
-ekf_node.py - ROS 2 wrapper around the Session 5 EKF (Session 9).
+ekf_node.py - ROS 2 wrapper around the Session 5 EKF (Session 9, scan fusion Session 12).
 
 Subscribes:  /odom (nav_msgs/Odometry) -> wheel speed v and turn rate omega
              /imu  (sensor_msgs/Imu)   -> gyroscope turn rate omega
-Publishes:   /ekf/odom (nav_msgs/Odometry) -> fused pose estimate
+             /scan_odom (nav_msgs/Odometry, only if use_scan:=true) -> LiDAR scan-matching pose
+Publishes:   output_topic (default /ekf/odom, nav_msgs/Odometry) -> fused pose estimate
+
+Two copies run side by side in Session 12:
+  ekf_node   (wheels + gyro)          -> /ekf/odom        (also the scan matcher's guess)
+  ekf_fused  (wheels + gyro + LiDAR)  -> /ekf_fused/odom  (use_scan:=true, q_pos:=0.001)
+Keeping the guess from the copy WITHOUT the LiDAR avoids a loop in which the scan matcher
+would be started from an estimate that already contains its own earlier output.
 """
 import math
 import os
@@ -37,22 +44,41 @@ class EkfNode(Node):
         self.declare_parameter('var_w_odom', 1.95e-3)  # 2 sigma_wheel^2 / L^2
         self.declare_parameter('var_w_gyro', 1.0e-4)   # sigma_gyro^2
         self.declare_parameter('use_gyro', True)
+        # Session 12: LiDAR scan-matching pose
+        self.declare_parameter('use_scan', False)
+        self.declare_parameter('scan_topic', '/scan_odom')
+        self.declare_parameter('var_scan_xy', 0.02 ** 2)               # (2 cm)^2
+        self.declare_parameter('var_scan_theta', math.radians(1.0) ** 2)  # (1 deg)^2
+        self.declare_parameter('q_pos', 1e-6)     # unexplained motion (slip); 1e-3 when fusing scans
+        self.declare_parameter('output_topic', '/ekf/odom')
 
         self.R_odom = np.diag([self.get_parameter('var_v').value,
                                self.get_parameter('var_w_odom').value])
         self.R_gyro = np.array([[self.get_parameter('var_w_gyro').value]])
         self.use_gyro = self.get_parameter('use_gyro').value
+        self.use_scan = self.get_parameter('use_scan').value
+        self.R_scan = np.diag([self.get_parameter('var_scan_xy').value,
+                               self.get_parameter('var_scan_xy').value,
+                               self.get_parameter('var_scan_theta').value])
+        q_pos = self.get_parameter('q_pos').value
+        output_topic = self.get_parameter('output_topic').value
 
-        self.ekf = EKF()
+        self.ekf = EKF(q_pos=q_pos)
         self.last_t = None      # time of the last predict step (s)
         self.n_odom = 0         # counters, shown in the log
         self.n_imu = 0
+        self.n_scan = 0
 
         self.create_subscription(Odometry, '/odom', self.on_odom, 10)
         self.create_subscription(Imu, '/imu', self.on_imu, 50)
-        self.pub = self.create_publisher(Odometry, '/ekf/odom', 10)
+        if self.use_scan:
+            self.create_subscription(Odometry, self.get_parameter('scan_topic').value,
+                                     self.on_scan, 10)
+        self.pub = self.create_publisher(Odometry, output_topic, 10)
         self.create_timer(2.0, self.report)
-        self.get_logger().info(f'EKF node started, using EKF from {RPSE_SRC}')
+        self.get_logger().info(
+            f'EKF node started -> {output_topic} (scan fusion {"ON" if self.use_scan else "off"}, '
+            f'q_pos={q_pos}), using EKF from {RPSE_SRC}')
 
     # ---------- PREDICT up to the time of the new message ----------
     def predict_to(self, t):
@@ -92,6 +118,20 @@ class EkfNode(Node):
             self.ekf.update_gyro(w, self.R_gyro)
             self.n_imu += 1
 
+    def on_scan(self, msg):
+        """LiDAR pose. It arrives late (ICP takes 0.1-0.25 s), so it is never rejected as
+        too old: if it is older than the filter's time it is applied without predicting."""
+        t = stamp_to_sec(msg.header.stamp)
+        if self.last_t is not None and t > self.last_t:
+            self.predict_to(t)
+        p = msg.pose.pose
+        x, y = p.position.x, p.position.y
+        q = p.orientation
+        th = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+        if math.isfinite(x) and math.isfinite(y) and math.isfinite(th):
+            self.ekf.update_pose(x, y, th, self.R_scan)
+            self.n_scan += 1
+
     # ---------- PUBLISH the estimate ----------
     def publish(self, stamp):
         x, y, th, v, w = self.ekf.s
@@ -115,7 +155,7 @@ class EkfNode(Node):
     def report(self):
         x, y, th, _, _ = self.ekf.s
         self.get_logger().info(
-            f'odom updates={self.n_odom} gyro updates={self.n_imu} | '
+            f'odom updates={self.n_odom} gyro updates={self.n_imu} scan updates={self.n_scan} | '
             f'x={x:.3f} y={y:.3f} theta={math.degrees(th):.1f} deg')
 
 

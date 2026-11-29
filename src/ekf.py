@@ -58,3 +58,14 @@ class EKF:
     def update_gyro(self, omega_meas, R):
         H = np.zeros((1, 5)); H[0, W] = 1
         return self.update(np.array([omega_meas]), H, R)
+
+
+    def update_pose(self, x_meas, y_meas, theta_meas, R):
+        """Session 12: a full pose measurement [x, y, theta], e.g. from LiDAR scan matching.
+
+        The heading is wrapped first, so 179 deg vs -179 deg counts as a 2 deg difference,
+        not 358 deg.
+        """
+        H = np.zeros((3, 5)); H[0, X] = 1; H[1, Y] = 1; H[2, TH] = 1
+        z = np.array([x_meas, y_meas, self.s[TH] + wrap_angle(theta_meas - self.s[TH])])
+        return self.update(z, H, R)

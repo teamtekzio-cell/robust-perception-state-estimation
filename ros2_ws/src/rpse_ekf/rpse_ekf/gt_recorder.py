@@ -44,16 +44,19 @@ class GtRecorder(Node):
         self.writer.writerow(['t', 'gt_x', 'gt_y', 'gt_theta',
                               'odom_x', 'odom_y', 'odom_theta',
                               'ekf_x', 'ekf_y', 'ekf_theta',
-                              'scan_t', 'scan_x', 'scan_y', 'scan_theta'])
+                              'scan_t', 'scan_x', 'scan_y', 'scan_theta',
+                              'fused_x', 'fused_y', 'fused_theta'])
         self.gt = None          # latest (x, y, theta) of each source
         self.odom = None
         self.scan = (math.nan,) * 4  # (t, x, y, theta) of the latest /scan_odom
+        self.fused = (math.nan,) * 3  # (x, y, theta) of the latest /ekf_fused/odom
         self.rows = 0
 
         self.create_subscription(TFMessage, '/ground_truth/poses', self.on_gt, 10)
         self.create_subscription(Odometry, '/odom', self.on_odom, 10)
         self.create_subscription(Odometry, '/ekf/odom', self.on_ekf, 10)
         self.create_subscription(Odometry, '/scan_odom', self.on_scan_odom, 10)
+        self.create_subscription(Odometry, '/ekf_fused/odom', self.on_fused, 10)
         self.create_timer(2.0, self.report)
         self.get_logger().info(f'Recording to {self.path}')
 
@@ -72,6 +75,10 @@ class GtRecorder(Node):
         t = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
         self.scan = (t, p.position.x, p.position.y, yaw_from_quat(p.orientation))
 
+    def on_fused(self, msg):
+        p = msg.pose.pose
+        self.fused = (p.position.x, p.position.y, yaw_from_quat(p.orientation))
+
     def on_ekf(self, msg):
         if self.gt is None or self.odom is None:      # wait until all three have arrived
             return
@@ -79,7 +86,8 @@ class GtRecorder(Node):
         ekf = (p.position.x, p.position.y, yaw_from_quat(p.orientation))
         t = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
         self.writer.writerow([f'{t:.3f}'] + [f'{v:.5f}' for v in self.gt + self.odom + ekf]
-                             + [f'{self.scan[0]:.3f}'] + [f'{v:.5f}' for v in self.scan[1:]])
+                             + [f'{self.scan[0]:.3f}'] + [f'{v:.5f}' for v in self.scan[1:]]
+                             + [f'{v:.5f}' for v in self.fused])
         self.rows += 1
         if self.rows % 50 == 0:
             self.file.flush()                          # save to disk regularly

@@ -103,6 +103,14 @@ def main(csv_path, raw=False):
         name = "Scan matching (LiDAR)"
         estimates[name], references[name] = scan_est, scan_gt
         print(f"Scan matching: {len(scan_est)} scans scored at their own times")
+    if "fused_x" in d.columns and np.isfinite(d.fused_x).any():
+        m = np.isfinite(d.fused_x).to_numpy()
+        name = "EKF fused (wheels + gyro + LiDAR)"
+        estimates[name] = pd.DataFrame({"t": d.t[m], "x": d.fused_x[m], "y": d.fused_y[m],
+                                        "theta": d.fused_theta[m]})
+        references[name] = gt[m]
+    
+    
     rows = [{"method": name, **summary(est, references[name])} for name, est in estimates.items()]
     table = pd.DataFrame(rows)
     print(table.round(4).to_string(index=False))

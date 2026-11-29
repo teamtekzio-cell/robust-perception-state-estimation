@@ -42,3 +42,37 @@ def test_perfect_measurements_track_a_straight_line():
     assert ekf.s[X] == pytest.approx(2.0, abs=0.01)
     assert ekf.s[Y] == pytest.approx(0.0, abs=1e-6)
     assert ekf.s[TH] == pytest.approx(0.0, abs=1e-6)
+
+# ---------------- Session 12: pose measurement (LiDAR scan matching) ----------------
+
+def test_pose_update_pulls_state_towards_measurement():
+    ekf = EKF(q_pos=1e-3)
+    ekf.predict(1.0)                                  # uncertainty grows
+    R = np.diag([0.02 ** 2, 0.02 ** 2, np.radians(1) ** 2])
+    ekf.update_pose(0.10, -0.05, 0.0, R)
+    assert 0.0 < ekf.s[X] <= 0.10                     # moved towards x = 0.10
+    assert -0.05 <= ekf.s[Y] < 0.0                    # moved towards y = -0.05
+
+
+def test_pose_update_wraps_heading():
+    ekf = EKF()
+    ekf.s[TH] = np.radians(179)
+    ekf.P[TH, TH] = 1.0                               # very unsure of heading
+    R = np.diag([1.0, 1.0, np.radians(1) ** 2])
+    ekf.update_pose(0.0, 0.0, np.radians(-179), R)
+    assert abs(abs(ekf.s[TH]) - np.pi) < np.radians(2)   # near +-180 deg, not pulled through 0
+
+
+def test_scan_fusion_limits_drift_when_wheels_slip():
+    """Robot stuck: wheels say 0.05 m/s, scan matching says it is still at (0, 0)."""
+    ekf = EKF(q_pos=1e-3)
+    R_odom = np.diag([1.25e-5, 1.95e-3])
+    R_scan = np.diag([0.02 ** 2, 0.02 ** 2, np.radians(1) ** 2])
+    dt = 0.005
+    for k in range(int(20 / dt)):                     # 20 s
+        ekf.predict(dt)
+        if k % 4 == 0:
+            ekf.update_odometry(0.05, 0.0, R_odom)    # wheels at 50 Hz (slipping)
+        if k % 40 == 0:
+            ekf.update_pose(0.0, 0.0, 0.0, R_scan)    # scan matching at 5 Hz
+    assert abs(ekf.s[X]) < 0.05                       # wheels alone would give 1.0 m
