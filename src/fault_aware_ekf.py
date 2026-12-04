@@ -29,7 +29,8 @@ of Session 14:
 
 3. Fault flags
    A bias is reported as a fault when it is both large and clearly non-zero
-   (|b| > min size and |b| > 3 sigma). Rejections and missing scans are also reported.
+   (|b| > min size and |b| > 3 sigma) for at least bias_hold seconds in a row (Session 16:
+   short blips while turning are not faults). Rejections and missing scans are also reported.
 
 State  s = [x, y, theta, v, omega, b_g, b_v]
 """
@@ -56,7 +57,7 @@ class FaultAwareEKF:
     def __init__(self, q_pos=1e-6, q_theta=1e-6, q_v=0.05, q_omega=0.5,
                  q_bg=1e-5, q_bv=1e-4, estimate_wheel_bias=False,
                  gate=True, max_rejects=(10, 40, 5),
-                 bias_min=(0.01, 0.01), scan_timeout=1.0):
+                 bias_min=(0.01, 0.01), bias_hold=0.5, scan_timeout=1.0):
         self.s = np.zeros(N)
         self.P = np.eye(N) * 1e-6
         self.P[BG, BG] = 1e-4                      # gyro bias unknown at start (~0.01 rad/s)
@@ -70,6 +71,8 @@ class FaultAwareEKF:
                             "gyro": max_rejects[1], "scan": max_rejects[2]}
         self.bias_min_g, self.bias_min_v = bias_min
         self.scan_timeout = scan_timeout
+        self.bias_hold = bias_hold
+        self.bias_since = {F_GYRO_BIAS: None, F_WHEEL_BIAS: None}   # when the condition began
         self.estimate_wheel_bias = estimate_wheel_bias
         # bookkeeping
         self.t = 0.0                               # filter time (sum of dt)
@@ -101,6 +104,7 @@ class FaultAwareEKF:
         F[TH, W] = dt
         self.P = F @ self.P @ F.T + np.diag(self.q * dt)
         self.t += dt
+        self._track_bias()
 
     # ---------------- UPDATE with gate ----------------
     def _update(self, sensor, y, H, R, confirmed=False):
@@ -194,16 +198,29 @@ class FaultAwareEKF:
             f |= F_GYRO_OUTLIER
         if recent("scan"):
             f |= F_SCAN_REJECTED
-        bg, sg = self.s[BG], np.sqrt(self.P[BG, BG])
-        if abs(bg) > self.bias_min_g and abs(bg) > 3 * sg:
-            f |= F_GYRO_BIAS
+        for bit in (F_GYRO_BIAS, F_WHEEL_BIAS):
+            since = self.bias_since[bit]
+            if since is not None and self.t - since >= self.bias_hold:
+                f |= bit
         if self.estimate_wheel_bias:
-            bv, sv = self.s[BV], np.sqrt(self.P[BV, BV])
-            if abs(bv) > self.bias_min_v and abs(bv) > 3 * sv:
-                f |= F_WHEEL_BIAS
             if self.last_scan_t is not None and self.t - self.last_scan_t > self.scan_timeout:
                 f |= F_SCAN_MISSING
         return f
+
+
+    def _track_bias(self):
+        """Called every predict: remember since when each bias has looked like a fault."""
+        bg, sg = self.s[BG], np.sqrt(self.P[BG, BG])
+        bv, sv = self.s[BV], np.sqrt(self.P[BV, BV])
+        looks_faulty = {
+            F_GYRO_BIAS: abs(bg) > self.bias_min_g and abs(bg) > 3 * sg,
+            F_WHEEL_BIAS: self.estimate_wheel_bias and abs(bv) > self.bias_min_v and abs(bv) > 3 * sv,
+        }
+        for bit, faulty in looks_faulty.items():
+            if not faulty:
+                self.bias_since[bit] = None
+            elif self.bias_since[bit] is None:
+                self.bias_since[bit] = self.t
 
 
 def describe(flags):

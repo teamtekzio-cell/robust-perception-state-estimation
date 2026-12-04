@@ -81,3 +81,16 @@ def test_missing_scans_are_reported():
     assert not f.flags() & F_SCAN_MISSING
     drive(f, 1.5, v=0.0)                                # no poses for 1.5 s
     assert f.flags() & F_SCAN_MISSING
+
+
+def test_short_bias_blip_is_not_reported():
+    """Session 16: a bias must last bias_hold (0.5 s) before it is called a fault."""
+    f = FaultAwareEKF()
+    f.s[BG], f.P[BG, BG] = 0.02, 1e-6                  # clearly non-zero bias ...
+    assert not f.flags() & F_GYRO_BIAS                  # ... but only just started
+    for _ in range(40):                                 # 0.2 s later: still not reported
+        f.predict(0.005)
+    assert not f.flags() & F_GYRO_BIAS
+    for _ in range(80):                                 # 0.6 s in total: now it is a fault
+        f.predict(0.005)
+    assert f.flags() & F_GYRO_BIAS
