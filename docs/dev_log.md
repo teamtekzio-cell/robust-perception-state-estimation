@@ -113,3 +113,17 @@
 - Run5: at contact the robot was spun ~260 deg by the wall while the wheels reported no turn; the gyro saw it but the EKF heading lagged 25-35 deg (wheels vs gyro conflict), which misled the scan matcher's guess. Fusion halves the wheel error but a sensor conflict is not detected -> Session 15.
 - Session 11 run3 CSV had kept recording after the first scoring; the committed 243.7 s version is now official (scan 2.64 cm / 0.12 deg / final 2.76 cm vs /odom 68.6 cm, EKF 69.9 cm).
 - Next: Session 13 - robot_localization baseline.
+
+## Session 13 - robot_localization baseline (29 Nov / 4 Dec 2026)
+- Installed ros-jazzy-robot-localization 3.8.4.
+- Sensor check: /odom twist covariance all zeros; /imu covariance 4e-8 and frame 'burger/imu_link/tb3_imu' (not in the TF tree, TF has imu_link at -0.032, 0, 0.078); /scan_odom had no covariance. All would bias or break robot_localization.
+- New node cov_relay.py: republishes /odom_cov, /imu_cov (frame imu_link), /scan_odom_cov with the same variances as our EKF (vx 1.25e-5, vyaw odom 1.95e-3, gyro 1e-4, scan xy (2 cm)^2, yaw (1 deg)^2).
+- New config/robot_localization.yaml: rl_ekf (wheels vx + vyaw, gyro vyaw) and rl_fused (+ scan x, y, yaw, smooth_lagged_data, history 1 s); two_d_mode, publish_tf false, default process noise.
+- New launch/estimators.launch.py: bridge, ekf_node, ekf_fused, scan_matcher, cov_relay, rl_ekf, rl_fused in one terminal (4 terminals per run instead of 8). setup.py installs launch/ and config/; package.xml exec_depend robot_localization, ros_gz_bridge, launch_ros.
+- Recorder: rl_x..rl_theta, rlf_x..rlf_theta. analyze_ros_run.py scores fused, rl, rlf in one loop.
+- Problem: rl_fused gave the same result as rl_ekf (runs 1-2). Cause: scans configured as pose0 (expects PoseWithCovarianceStamped) but published as Odometry; the topic had two types and rl_fused received nothing. Fix: odom1 instead of pose0.
+- Run 3 first attempt saved 0 rows (estimators not running); Run 4 first attempt stopped 2 s after contact. Both redone.
+- Results, position RMSE cm (ours vs robot_localization): run3 clean wheels+gyro 0.02 vs 0.05, fused 0.54 vs 0.56 (heading 0.08 vs 0.13 deg); run4 wall wheels+gyro 54.8 vs 54.8, fused 50.2 vs 50.8; run2 wall wheels+gyro 23.3 vs 23.3 (rl fused invalid).
+- Run4: contact made the robot wobble violently (true heading jumping by 100-180 deg); every method failed (~50 cm), including scan matching.
+- Findings: our EKF matches robot_localization within ~0.6 cm on identical inputs; neither detects sensor failure -> Session 15.
+- Next: Session 14 - fault injection node.
