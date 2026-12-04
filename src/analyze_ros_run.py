@@ -9,6 +9,12 @@ calibrate_gt_offset.py; skip with --raw), moves it into the robot's start frame,
 trims the idle start, and scores /odom and the EKF with the Sessions 4-6 metrics.
 Session 11: if the run has scan matching columns (scan_t, scan_x, ...), /scan_odom is
 scored too, at its own scan times, against the ground truth interpolated to those times.
+Session 12: if the run has fused EKF columns (fused_x, ...), /ekf_fused/odom is scored too.
+Session 13: robot_localization columns (rl_x, ..., rlf_x, ...) are scored the same way.
+Session 14: if the run has a fault_active column, the fault window is shaded in the plot and
+each method also gets pos_rmse_fault_m (position RMSE inside the window only). /odom is then
+labelled "Gazebo, no faults": faults are injected into the twist the estimators read, while
+the /odom pose recorded here is Gazebo's own, unaffected one.
 """
 import json
 import sys
@@ -113,9 +119,23 @@ def main(csv_path, raw=False):
             estimates[name] = pd.DataFrame({"t": d.t[m], "x": d[col][m], "y": d[f"{prefix}_y"][m],
                                             "theta": d[f"{prefix}_theta"][m]})
             references[name] = gt[m]
-    
-    
-    rows = [{"method": name, **summary(est, references[name])} for name, est in estimates.items()]
+    has_faults = "fault_active" in d.columns and d.fault_active.max() > 0
+    if has_faults:
+        estimates = {("/odom (Gazebo, no faults)" if k == "/odom (wheels)" else k): v
+                     for k, v in estimates.items()}
+        references = {("/odom (Gazebo, no faults)" if k == "/odom (wheels)" else k): v
+                      for k, v in references.items()}
+        on = d.fault_active.to_numpy() > 0
+        t_on, t_off = d.t[on].iloc[0], d.t[on].iloc[-1]
+        print(f"Fault window: {t_on - d.t.iloc[0]:.1f}-{t_off - d.t.iloc[0]:.1f} s (sim, from scoring start)")
+    rows = []
+    for name, est in estimates.items():
+        row = {"method": name, **summary(est, references[name])}
+        if has_faults:
+            e = errors_over_time(est, references[name])
+            inside = (e.t >= t_on) & (e.t <= t_off)
+            row["pos_rmse_fault_m"] = float(np.sqrt(np.mean(e.pos_err[inside] ** 2)))
+        rows.append(row)
     table = pd.DataFrame(rows)
     print(table.round(4).to_string(index=False))
     suffix = "_raw" if raw else ""
@@ -132,6 +152,8 @@ def main(csv_path, raw=False):
         ax2.plot(e.t - gt.t.iloc[0], e.pos_err * 100, label=name)
     ax1.set_xlabel("x (m)"); ax1.set_ylabel("y (m)"); ax1.set_title(f"Paths (start frame, GT {tag})")
     ax1.axis("equal"); ax1.grid(True); ax1.legend()
+    if has_faults:
+        ax2.axvspan(t_on - gt.t.iloc[0], t_off - gt.t.iloc[0], color="red", alpha=0.1, label="fault window")
     ax2.set_xlabel("time (s, sim)"); ax2.set_ylabel("position error (cm)")
     ax2.set_title("Position error vs ground truth"); ax2.grid(True); ax2.legend()
     fig.tight_layout()

@@ -1,0 +1,7 @@
+# Wheel slip: the wheels report 5 cm/s more than the robot really moves (10-30 s after it starts)
+fault_injector:
+  ros__parameters:
+    scenario: wheel_slip
+    start: 10.0
+    end: 30.0
+    odom_v_bias: 0.05

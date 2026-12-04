@@ -1,0 +1,11 @@
+# Outliers: 5 % of wheel readings off by 0.5 m/s and 5 % of gyro readings off by 2 rad/s (10-30 s)
+fault_injector:
+  ros__parameters:
+    scenario: outliers
+    start: 10.0
+    end: 30.0
+    odom_outlier_prob: 0.05
+    odom_outlier_size: 0.5
+    gyro_outlier_prob: 0.05
+    gyro_outlier_size: 2.0
+    seed: 1

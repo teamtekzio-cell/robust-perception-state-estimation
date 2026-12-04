@@ -31,6 +31,7 @@ setup(
             'gt_recorder = rpse_ekf.gt_recorder:main',
             'scan_matcher = rpse_ekf.scan_matcher:main',
             'cov_relay = rpse_ekf.cov_relay:main',
+            'fault_injector = rpse_ekf.fault_injector:main',
         ],
     },
 )

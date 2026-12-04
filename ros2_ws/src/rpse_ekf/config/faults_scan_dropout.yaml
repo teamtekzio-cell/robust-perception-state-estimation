@@ -1,0 +1,7 @@
+# LiDAR dropout: no scans at all for 20 s (10-30 s after the robot starts)
+fault_injector:
+  ros__parameters:
+    scenario: scan_dropout
+    start: 10.0
+    end: 30.0
+    scan_dropout: true
