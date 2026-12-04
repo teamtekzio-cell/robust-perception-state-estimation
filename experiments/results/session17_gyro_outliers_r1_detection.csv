@@ -1,0 +1,7 @@
+estimator,flag,flagged_s,false_alarm_s,delay_s,last_flag_after_end_s
+Fault-aware EKF,wheel outlier,20.44,0.0,0.18,0.68
+Fault-aware EKF,gyro outlier,20.94,0.0,0.08,1.02
+Fault-aware EKF,gyro bias,21.5,0.0,1.16,2.66
+Fault-aware EKF fused,wheel outlier,20.46,0.0,0.18,0.68
+Fault-aware EKF fused,gyro outlier,20.96,0.0,0.06,1.02
+Fault-aware EKF fused,gyro bias,21.34,0.0,1.16,2.5

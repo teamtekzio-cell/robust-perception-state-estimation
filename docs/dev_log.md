@@ -214,3 +214,25 @@ Detection delay: gyro bias 0.66 s, outliers 0.08 s (gyro) / 0.74 s (wheels), sca
 Detection: 3/3 in every expected case; 0 false alarms in 15 runs. Delay: outliers 0.13 s, scan missing 1.09 ± 0.11 s, gyro bias 1.15 ± 0.01 s, wheel slip (fused) 2.80 ± 0.12 s.
 
 **Costs / limitations:** FA heading on clean weave 0.13° vs 0.02°; FA fused position RMSE in scan dropout 1.83 vs 0.90 cm (likely: wheel-slip state absorbs LiDAR drift and applies it during the gap — to check in Session 17); wheel slip undetectable without LiDAR.
+
+## Session 17 – Combined faults, wall collision, two fixes (4 December 2026)
+
+**Goal:** Test harder cases (two faults at once, a real collision) and fix the weakness found in Session 16.
+
+**Changes**
+- Fault-aware EKF: when the LiDAR goes missing, an unconfirmed wheel-slip estimate is reset to 0 (confirmed slip kept). Offline: scan-dropout FA fused 1.26 ± 0.25 → 1.07 ± 0.05 cm.
+- New fault configs: gyro_outliers, gyro_dropout, slip_dropout. New drive profile: reverse_wall.
+- summarize_runs.py: any scenario name, several expected flags, runs without a fault window.
+- Launch: the scan matcher's initial guess now comes from the fault-aware EKF (`guess_topic: /ekf_fa/odom`).
+- Tests: 56 pass.
+
+**Batch:** 4 scenarios × 3 repeats (weave), 12 runs in 33 min, + 1 wall run, + gyro_dropout × 3 after the guess fix.
+
+**Results (mean ± std, 3 repeats)**
+- Scan dropout (fix check): FA fused RMSE 0.86 ± 0.39 cm vs EKF fused 0.79 ± 0.38 (Session 16: 1.83 vs 0.90).
+- Gyro bias + outliers: EKF final 120.55 ± 14.34 cm, FA EKF 0.38 ± 0.11; heading EKF fused 12.56°, FA fused 0.59°.
+- Gyro bias + LiDAR gap: FA EKF final 0.34 ± 0.08 cm vs EKF 101.08. With the old scan-matcher guess all LiDAR estimators ended ~101 cm off (ICP lost after the gap); with the guess from the FA EKF: scan 0.80 cm, FA fused RMSE 1.16 cm / 1.48° vs EKF fused 13.94 cm / 23.60°.
+- Wheel slip + LiDAR gap: all estimators ~93 cm (expected: no sensor can see the slip).
+- Detection: all expected faults 3/3; delays gyro bias 1.15 s, outliers 0.15 s, scan missing ~1 s; 0 false alarms in 15 runs.
+
+**Wall collision (1 run):** robot tipped and spun ~200° against the wall; wheels reported no turning, gyro was right. The FA EKF blamed the gyro ("gyro bias" 31 s) and ended worse (180 cm, 79°) than the EKF (79 cm, 35°). Limitation: the FA EKF uses the wheels as the turn reference, so it cannot tell bad wheels from a biased gyro. Not repeated (chaotic, robot tipped). Future work: let the LiDAR or wheel-speed consistency decide which turn sensor is wrong.

@@ -1,0 +1,5 @@
+scenario,estimator,flag,runs,detected,delay_mean_s,delay_std_s,false_alarm_total_s
+gyro_dropout,Fault-aware EKF,gyro bias,3,3,1.1533333333333333,0.011547005383792558,0.0
+gyro_dropout,Fault-aware EKF,scan missing,3,0,,,0.0
+gyro_dropout,Fault-aware EKF fused,gyro bias,3,3,1.2266666666666666,0.011547005383792509,0.0
+gyro_dropout,Fault-aware EKF fused,scan missing,3,3,0.9466666666666667,0.030550504633038912,0.0

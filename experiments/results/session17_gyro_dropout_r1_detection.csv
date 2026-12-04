@@ -1,0 +1,4 @@
+estimator,flag,flagged_s,false_alarm_s,delay_s,last_flag_after_end_s
+Fault-aware EKF,gyro bias,21.54,0.0,1.14,2.66
+Fault-aware EKF fused,gyro bias,21.38,0.0,1.18,2.54
+Fault-aware EKF fused,scan missing,19.38,0.0,0.9,0.26

@@ -1,0 +1,17 @@
+scenario,estimator,flag,runs,detected,delay_mean_s,delay_std_s,false_alarm_total_s
+scan_dropout,Fault-aware EKF,scan missing,3,0,,,0.0
+scan_dropout,Fault-aware EKF fused,scan missing,3,3,0.96,0.05291502622129184,0.0
+gyro_outliers,Fault-aware EKF,gyro bias,3,3,1.1533333333333333,0.011547005383792558,0.0
+gyro_outliers,Fault-aware EKF,gyro outlier,3,3,0.1466666666666667,0.07023769168568492,0.0
+gyro_outliers,Fault-aware EKF fused,gyro bias,3,3,1.16,0.0,0.0
+gyro_outliers,Fault-aware EKF fused,gyro outlier,3,3,0.14,0.08,0.0
+gyro_dropout,Fault-aware EKF,gyro bias,3,3,1.1466666666666665,0.011547005383792558,0.0
+gyro_dropout,Fault-aware EKF,scan missing,3,0,,,0.0
+gyro_dropout,Fault-aware EKF fused,gyro bias,3,3,1.2133333333333332,0.030550504633038936,0.0
+gyro_dropout,Fault-aware EKF fused,scan missing,3,3,0.9933333333333333,0.09018499505645794,0.0
+slip_dropout,Fault-aware EKF,scan missing,3,0,,,0.0
+slip_dropout,Fault-aware EKF,wheel slip,3,0,,,0.0
+slip_dropout,Fault-aware EKF fused,scan missing,3,3,1.0666666666666667,0.15143755588800736,0.0
+slip_dropout,Fault-aware EKF fused,wheel slip,3,0,,,0.0
+clean_reverse_wall,Fault-aware EKF,wheel slip,1,0,,,
+clean_reverse_wall,Fault-aware EKF fused,wheel slip,1,1,,,

@@ -1,0 +1,2 @@
+estimator,flag,flagged_s,false_alarm_s,delay_s,last_flag_after_end_s
+Fault-aware EKF fused,scan missing,19.34,0.0,0.96,0.3

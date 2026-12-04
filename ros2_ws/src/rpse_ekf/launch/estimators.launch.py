@@ -55,7 +55,7 @@ def make_nodes(context):
                                'output_topic': '/ekf_fa_fused/odom'}],
              remappings=wheels_imu),
         Node(package='rpse_ekf', executable='scan_matcher', name='scan_matcher',
-             parameters=[sim], remappings=lidar),
+             parameters=[sim, {'guess_topic': '/ekf_fa/odom'}], remappings=lidar),
         Node(package='rpse_ekf', executable='cov_relay', name='cov_relay',
              parameters=[sim], remappings=wheels_imu),
         Node(package='robot_localization', executable='ekf_node', name='rl_ekf',
