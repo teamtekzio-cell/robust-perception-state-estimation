@@ -17,6 +17,12 @@ Delayed scans (Session 12 finding): a scan pose arrives 0.1-0.25 s after the sca
 With scan_delay_comp (default on) the node keeps a ~1.6 s history of its own poses, looks up
 where it thought it was at the scan's time, and moves the measurement forward by the motion
 since then: z_now = compose(z, relative(pose_at_scan_time, pose_now)).
+
+Session 15: with fault_aware:=true the node uses the fault-aware EKF (fault_aware_ekf.py)
+instead, and also publishes its fault flags (std_msgs/Int32) on fault_topic. Two more copies:
+  ekf_fa        (wheels + gyro)          -> /ekf_fa/odom,       /ekf_fa/faults
+  ekf_fa_fused  (wheels + gyro + LiDAR)  -> /ekf_fa_fused/odom, /ekf_fa_fused/faults
+                (q_pos 1e-4: the wheel-slip state now explains what q_pos used to absorb)
 """
 import collections
 import math
@@ -28,6 +34,7 @@ import rclpy
 from rclpy.node import Node
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import Imu
+from std_msgs.msg import Int32
 
 # Reuse the tested EKF from the main project (src/ekf.py) instead of copying it
 RPSE_SRC = os.environ.get(
@@ -35,6 +42,7 @@ RPSE_SRC = os.environ.get(
     os.path.expanduser('~/projects/robust-perception-state-estimation/src'))
 sys.path.insert(0, RPSE_SRC)
 from ekf import EKF  # noqa: E402
+from fault_aware_ekf import FaultAwareEKF, describe  # noqa: E402
 from icp import compose, relative  # noqa: E402
 
 
@@ -60,6 +68,9 @@ class EkfNode(Node):
         self.declare_parameter('q_pos', 1e-6)     # unexplained motion (slip); 1e-3 when fusing scans
         self.declare_parameter('output_topic', '/ekf/odom')
         self.declare_parameter('scan_delay_comp', True)   # move late scan poses forward to "now"
+        # Session 15: fault-aware EKF
+        self.declare_parameter('fault_aware', False)
+        self.declare_parameter('fault_topic', '')          # default: output_topic with odom -> faults
 
         self.R_odom = np.diag([self.get_parameter('var_v').value,
                                self.get_parameter('var_w_odom').value])
@@ -73,7 +84,16 @@ class EkfNode(Node):
         output_topic = self.get_parameter('output_topic').value
         self.delay_comp = self.get_parameter('scan_delay_comp').value
 
-        self.ekf = EKF(q_pos=q_pos)
+        self.fault_aware = self.get_parameter('fault_aware').value
+        if self.fault_aware:
+            # The wheel-slip state needs an independent position, so only with the LiDAR
+            self.ekf = FaultAwareEKF(q_pos=q_pos, estimate_wheel_bias=self.use_scan)
+            fault_topic = (self.get_parameter('fault_topic').value
+                           or output_topic.rsplit('/', 1)[0] + '/faults')
+            self.pub_faults = self.create_publisher(Int32, fault_topic, 10)
+            self.last_flags = 0
+        else:
+            self.ekf = EKF(q_pos=q_pos)
         self.last_t = None      # time of the last predict step (s)
         self.n_odom = 0         # counters, shown in the log
         self.n_imu = 0
@@ -89,8 +109,8 @@ class EkfNode(Node):
         self.pub = self.create_publisher(Odometry, output_topic, 10)
         self.create_timer(2.0, self.report)
         self.get_logger().info(
-            f'EKF node started -> {output_topic} (scan fusion {"ON" if self.use_scan else "off"}, '
-            f'q_pos={q_pos}), using EKF from {RPSE_SRC}')
+            f'{"Fault-aware EKF" if self.fault_aware else "EKF"} node started -> {output_topic} '
+            f'(scan fusion {"ON" if self.use_scan else "off"}, q_pos={q_pos}), using {RPSE_SRC}')
 
     # ---------- PREDICT up to the time of the new message ----------
     def predict_to(self, t):
@@ -153,7 +173,7 @@ class EkfNode(Node):
 
     # ---------- PUBLISH the estimate ----------
     def publish(self, stamp):
-        x, y, th, v, w = self.ekf.s
+        x, y, th, v, w = self.ekf.s[:5]
         P = self.ekf.P
         out = Odometry()
         out.header.stamp = stamp
@@ -170,13 +190,24 @@ class EkfNode(Node):
         out.twist.twist.linear.x = float(v)
         out.twist.twist.angular.z = float(w)
         self.pub.publish(out)
+        if self.fault_aware:
+            flags = self.ekf.flags()
+            self.pub_faults.publish(Int32(data=flags))
+            if flags != self.last_flags:                 # log every change of fault state
+                self.get_logger().warn(f'faults: {describe(flags)}')
+                self.last_flags = flags
 
     def report(self):
-        x, y, th, _, _ = self.ekf.s
+        x, y, th = self.ekf.s[:3]
         delay = f' avg scan delay={1000 * self.delay_sum / self.n_scan:.0f} ms' if self.n_scan else ''
         self.get_logger().info(
             f'odom updates={self.n_odom} gyro updates={self.n_imu} scan updates={self.n_scan}{delay} | '
             f'x={x:.3f} y={y:.3f} theta={math.degrees(th):.1f} deg')
+        if self.fault_aware:
+            e = self.ekf
+            self.get_logger().info(
+                f'  gyro bias={e.s[5]:+.4f} rad/s wheel bias={e.s[6]:+.4f} m/s | '
+                f'rejected {e.n_rejected} re-sync {e.n_resync} | {describe(e.flags())}')
 
 
 def main(args=None):

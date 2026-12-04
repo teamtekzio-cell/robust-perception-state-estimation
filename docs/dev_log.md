@@ -157,3 +157,32 @@
 - No estimator detects a fault → motivates Session 15 (fault-aware EKF).
 
 **Problems:** dropout test expected 1 dropped message but got 2 (first-motion message is inside the window), so the test was corrected; gt_recorder prints a RuntimeError on Ctrl+C after saving (harmless).
+
+## Session 15 – Fault-aware EKF (4 December 2026)
+
+**Goal:** An EKF that detects sensor faults and protects the estimate (main contribution).
+
+**What was built**
+- `src/fault_aware_ekf.py`: 7-state EKF [x, y, θ, v, ω, b_g, b_v].
+  - Innovation gate (NIS vs chi-square 99.9 %) rejects outliers; wheel speed and wheel turn rate gated separately.
+  - Real motion is not rejected: a turn rate accepted at once if wheels and gyro agree; re-sync after too many rejections in a row; rejections only counted as outliers if the sensor returns to the old value.
+  - Bias states: gyro bias b_g (from wheels vs gyro), wheel slip b_v (only with LiDAR).
+  - Fault flags: wheel/gyro outlier, scan rejected, gyro bias, wheel slip, scan missing.
+- `tests/test_fault_aware_ekf.py` (7 tests, 44 total pass); `src/sim_fault_aware.py` offline check.
+- `ekf_node.py`: `fault_aware` option + `/…/faults` (Int32); launch: `ekf_fa`, `ekf_fa_fused` (q_pos 1e-4).
+- `gt_recorder.py` rewritten (fa, faf, fa_flags, faf_flags; quiet Ctrl+C); analysis: detection report.
+
+**Results: final position error (cm)**
+
+| Run | EKF | FA EKF | EKF fused | FA fused |
+|---|---|---|---|---|
+| Clean | 0.41 | 0.41 | 1.43 | 1.44 |
+| Wheel slip | 100.5 | 100.5 | 1.59 | 1.50 |
+| Gyro bias | 83.7 | 0.62 | 1.78 | 1.80 |
+| Scan dropout | 0.15 | 0.15 | 1.57 | 1.55 |
+| Outliers | 13.6 | 0.63 | 1.47 | 1.45 |
+
+Heading RMSE, gyro bias: EKF 35.7°, FA 0.02°, EKF fused 10.8°, FA fused 0.44°. Outliers: EKF 4.5°, FA 0.01°.
+Detection delay: gyro bias 0.66 s, outliers 0.08 s (gyro) / 0.74 s (wheels), scan missing 0.98 s, wheel slip 2.34 s. False alarms: 0 (none in the clean run). Outliers rejected: 53 wheel + 206 gyro = all injected, 0 re-syncs.
+
+**Limitations:** wheel slip not detectable without LiDAR (no other speed sensor); after the slip ends, b_v takes ~2 s to return to 0 (max error 3.9 cm, 1.7 s after the fault).

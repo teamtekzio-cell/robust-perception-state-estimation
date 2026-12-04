@@ -1,9 +1,11 @@
 """
-estimators.launch.py - Starts every estimator and helper in one terminal (Sessions 13-14).
+estimators.launch.py - Starts every estimator and helper in one terminal (Sessions 13-15).
 
   bridge          Gazebo true pose -> /ground_truth/poses
   ekf_node        our EKF, wheels + gyro           -> /ekf/odom
   ekf_fused       our EKF, wheels + gyro + LiDAR   -> /ekf_fused/odom
+  ekf_fa          fault-aware EKF, wheels + gyro           -> /ekf_fa/odom, /ekf_fa/faults
+  ekf_fa_fused    fault-aware EKF, wheels + gyro + LiDAR   -> /ekf_fa_fused/odom, /ekf_fa_fused/faults
   scan_matcher    LiDAR scan matching              -> /scan_odom
   cov_relay       same sensor variances for robot_localization
   rl_ekf          robot_localization, wheels + gyro          -> /rl/odom
@@ -42,6 +44,14 @@ def make_nodes(context):
              parameters=[sim], remappings=wheels_imu),
         Node(package='rpse_ekf', executable='ekf_node', name='ekf_fused',
              parameters=[sim, {'use_scan': True, 'q_pos': 0.001, 'output_topic': '/ekf_fused/odom'}],
+             remappings=wheels_imu),
+        # Session 15: fault-aware EKF, without and with the LiDAR
+        Node(package='rpse_ekf', executable='ekf_node', name='ekf_fa',
+             parameters=[sim, {'fault_aware': True, 'output_topic': '/ekf_fa/odom'}],
+             remappings=wheels_imu),
+        Node(package='rpse_ekf', executable='ekf_node', name='ekf_fa_fused',
+             parameters=[sim, {'fault_aware': True, 'use_scan': True, 'q_pos': 0.0001,
+                               'output_topic': '/ekf_fa_fused/odom'}],
              remappings=wheels_imu),
         Node(package='rpse_ekf', executable='scan_matcher', name='scan_matcher',
              parameters=[sim], remappings=lidar),

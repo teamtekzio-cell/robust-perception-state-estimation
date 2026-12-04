@@ -15,6 +15,10 @@ Session 14: if the run has a fault_active column, the fault window is shaded in 
 each method also gets pos_rmse_fault_m (position RMSE inside the window only). /odom is then
 labelled "Gazebo, no faults": faults are injected into the twist the estimators read, while
 the /odom pose recorded here is Gazebo's own, unaffected one.
+Session 15: the fault-aware EKFs (fa_x, ..., faf_x, ...) are scored too. If the run has their
+fault flags (fa_flags, faf_flags), a detection report is printed and saved
+(<run>_detection.csv): for each kind of fault, when it was first reported after the fault
+started (delay), and for how long it was reported before the fault started (false alarms).
 """
 import json
 import sys
@@ -71,6 +75,45 @@ def scan_estimate(d, gt):
     return est, gt_at(est.t.to_numpy(), gt)
 
 
+FLAG_NAMES = {1: "wheel outlier", 2: "gyro outlier", 4: "scan rejected", 8: "gyro bias",
+              16: "wheel slip", 32: "scan missing"}
+
+
+def detection_report(d, csv_path, t_on, t_off):
+    """When did each fault-aware EKF report each kind of fault? (Session 15)"""
+    rows = []
+    dt = np.median(np.diff(d.t))
+    for prefix, name in (("fa", "Fault-aware EKF"), ("faf", "Fault-aware EKF fused")):
+        col = f"{prefix}_flags"
+        if col not in d.columns:
+            continue
+        flags = d[col].fillna(0).astype(int).to_numpy()
+        for bit, kind in FLAG_NAMES.items():
+            on = (flags & bit) > 0
+            if not on.any():
+                continue
+            t = d.t.to_numpy()
+            row = {"estimator": name, "flag": kind,
+                   "flagged_s": round(on.sum() * dt, 2)}
+            if t_on is not None:
+                before = on & (t < t_on)
+                after_start = np.where(on & (t >= t_on))[0]
+                row["false_alarm_s"] = round(before.sum() * dt, 2)
+                row["delay_s"] = round(t[after_start[0]] - t_on, 2) if len(after_start) else None
+                row["last_flag_after_end_s"] = round(t[on][-1] - t_off, 2)
+            rows.append(row)
+    if not rows:
+        if any(f"{p}_flags" in d.columns for p in ("fa", "faf")):
+            print("Fault flags: none reported")
+        return
+    table = pd.DataFrame(rows)
+    print("Fault flags (s; delay from fault start, false alarm = flagged before the fault):")
+    print(table.to_string(index=False))
+    out = csv_path.with_name(csv_path.stem + "_detection.csv")
+    table.to_csv(out, index=False)
+    print(f"Saved {out}")
+
+
 def main(csv_path, raw=False):
     csv_path = Path(csv_path)
     d = pd.read_csv(csv_path)
@@ -111,7 +154,9 @@ def main(csv_path, raw=False):
         print(f"Scan matching: {len(scan_est)} scans scored at their own times")
     extra = {"fused": "EKF fused (wheels + gyro + LiDAR)",
              "rl": "robot_localization (wheels + gyro)",
-             "rlf": "robot_localization fused (wheels + gyro + LiDAR)"}
+             "rlf": "robot_localization fused (wheels + gyro + LiDAR)",
+             "fa": "Fault-aware EKF (wheels + gyro)",
+             "faf": "Fault-aware EKF fused (wheels + gyro + LiDAR)"}
     for prefix, name in extra.items():
         col = f"{prefix}_x"
         if col in d.columns and np.isfinite(d[col]).any():
@@ -137,6 +182,7 @@ def main(csv_path, raw=False):
             row["pos_rmse_fault_m"] = float(np.sqrt(np.mean(e.pos_err[inside] ** 2)))
         rows.append(row)
     table = pd.DataFrame(rows)
+    detection_report(d, csv_path, t_on if has_faults else None, t_off if has_faults else None)
     print(table.round(4).to_string(index=False))
     suffix = "_raw" if raw else ""
     out_csv = csv_path.with_name(csv_path.stem + f"_summary{suffix}.csv")
