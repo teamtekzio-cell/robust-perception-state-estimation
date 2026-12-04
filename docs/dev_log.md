@@ -127,3 +127,33 @@
 - Run4: contact made the robot wobble violently (true heading jumping by 100-180 deg); every method failed (~50 cm), including scan matching.
 - Findings: our EKF matches robot_localization within ~0.6 cm on identical inputs; neither detects sensor failure -> Session 15.
 - Next: Session 14 - fault injection node.
+
+## Session 14 – Fault injection (4 December 2026)
+
+**Goal:** Make sensors fail on purpose and measure how each estimator copes.
+
+**What was built**
+- `src/live_faults.py`: FaultConfig and FaultInjector (wheel bias/noise/dropout/outliers, gyro bias/noise/dropout/outliers, LiDAR dropout/blind sector/noise). Faults are active 10–30 s after the robot first moves.
+- `fault_injector` ROS node: /odom → /odom_f, /imu → /imu_f, /scan → /scan_f, plus /fault_active.
+- Four scenario files in `config/`: wheel_slip (v bias 0.05 m/s), gyro_bias (0.05 rad/s), scan_dropout, outliers (5% wheel and gyro outliers, seed 1).
+- `estimators.launch.py scenario:=<name>` starts the injector and remaps the estimators' inputs.
+- gt_recorder logs fault_active; analyze_ros_run.py shades the fault window and adds pos_rmse_fault_m.
+- tests/test_live_faults.py: 6 tests (37 total, all pass).
+
+**Results: final position error (cm), straight drive ~1.7–2.0 m**
+
+| Fault | EKF | RL | Scan | EKF fused | RL fused |
+|---|---|---|---|---|---|
+| Wheel slip | 100.0 | 100.0 | 1.5 | 1.6 | 1.5 |
+| Gyro bias | 85.3 | 85.2 | 1.7 | 1.7 | 1.7 |
+| Scan dropout | 0.2 | 0.2 | 0.7 | 0.8 | 0.8 (peak 41.6) |
+| Outliers | 26.1 | 26.3 | 0.7 | 0.7 | 0.7 |
+
+**Findings**
+- Wheel/gyro-only estimators follow the faulty sensor exactly (0.05 m/s × 20 s = 1.0 m; 0.05 rad/s × 20 s = 57° heading).
+- LiDAR fusion keeps position at ~1–2 cm while the LiDAR is healthy.
+- Our fused EKF trusts the gyro too much for heading: up to 17° off under gyro bias (RL fused < 1°); heading RMSE 3.0° vs 0.6° with outliers.
+- RL fused drifted 40 cm sideways during scan dropout; likely cause: vy not fused from the wheels in our RL config.
+- No estimator detects a fault → motivates Session 15 (fault-aware EKF).
+
+**Problems:** dropout test expected 1 dropped message but got 2 (first-motion message is inside the window), so the test was corrected; gt_recorder prints a RuntimeError on Ctrl+C after saving (harmless).
