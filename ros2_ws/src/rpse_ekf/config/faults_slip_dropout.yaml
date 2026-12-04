@@ -1,0 +1,9 @@
+# Session 17, two faults at once: wheel slip (+0.05 m/s) while the LiDAR is missing, 10-30 s
+# (expected limitation: no sensor left that can measure the slip)
+fault_injector:
+  ros__parameters:
+    scenario: slip_dropout
+    start: 10.0
+    end: 30.0
+    odom_v_bias: 0.05
+    scan_dropout: true

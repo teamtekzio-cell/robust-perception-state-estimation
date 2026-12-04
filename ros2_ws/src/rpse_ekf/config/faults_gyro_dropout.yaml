@@ -1,0 +1,8 @@
+# Session 17, two faults at once: gyro bias (0.05 rad/s) while the LiDAR is missing, 10-30 s
+fault_injector:
+  ros__parameters:
+    scenario: gyro_dropout
+    start: 10.0
+    end: 30.0
+    gyro_bias: 0.05
+    scan_dropout: true

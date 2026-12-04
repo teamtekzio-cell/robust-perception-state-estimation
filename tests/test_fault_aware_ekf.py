@@ -94,3 +94,20 @@ def test_short_bias_blip_is_not_reported():
     for _ in range(80):                                 # 0.6 s in total: now it is a fault
         f.predict(0.005)
     assert f.flags() & F_GYRO_BIAS
+
+
+def test_unconfirmed_wheel_slip_estimate_is_dropped_when_lidar_goes_missing():
+    """Session 17: a small, unreported b_v must not be applied during a LiDAR gap."""
+    f = FaultAwareEKF(q_pos=1e-4, estimate_wheel_bias=True)
+    drive(f, 2.0, v=0.05, poses=lambda t: (0.05 * t, 0.0, 0.0))
+    f.s[BV] = 0.004                                     # small, never reported as a fault
+    drive(f, 1.5, v=0.05)                               # LiDAR missing for 1.5 s
+    assert abs(f.s[BV]) < 0.001 and f.n_bv_resets == 1
+
+
+def test_confirmed_wheel_slip_is_kept_when_lidar_goes_missing():
+    f = FaultAwareEKF(q_pos=1e-4, estimate_wheel_bias=True)
+    drive(f, 10.0, v=0.10, poses=lambda t: (0.05 * t, 0.0, 0.0))   # real slip, reported
+    assert f.flags() & F_WHEEL_BIAS
+    drive(f, 1.5, v=0.10)                               # LiDAR missing
+    assert f.s[BV] == pytest.approx(0.05, abs=0.01) and f.n_bv_resets == 0

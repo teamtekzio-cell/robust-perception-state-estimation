@@ -30,6 +30,11 @@ SCENARIOS = {
     "scan_dropout": FaultConfig(scan_dropout=True),
     "outliers": FaultConfig(odom_outlier_prob=0.05, odom_outlier_size=0.5,
                             gyro_outlier_prob=0.05, gyro_outlier_size=2.0, seed=1),
+    # Session 17: two faults at once
+    "gyro_outliers": FaultConfig(gyro_bias=0.05, odom_outlier_prob=0.05, odom_outlier_size=0.5,
+                                 gyro_outlier_prob=0.05, gyro_outlier_size=2.0, seed=1),
+    "gyro_dropout": FaultConfig(gyro_bias=0.05, scan_dropout=True),
+    "slip_dropout": FaultConfig(odom_v_bias=0.05, scan_dropout=True),
 }
 
 

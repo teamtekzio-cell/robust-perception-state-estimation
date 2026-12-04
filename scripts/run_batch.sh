@@ -8,6 +8,9 @@
 # Usage (from the project folder, in a normal terminal - no other ROS terminals running):
 #   bash scripts/run_batch.sh                      # defaults below
 #   REPEATS=1 SCENARIOS="none" bash scripts/run_batch.sh      # one quick test run
+#   PREFIX=session17 PROFILE=reverse_wall SCENARIOS="none" bash scripts/run_batch.sh
+#       (Session 17: with another profile than weave, its name is added to the run name,
+#        e.g. session17_clean_reverse_wall_r1)
 #
 # Already finished runs (CSV with > 1000 rows) are skipped, so after an interruption just
 # start it again and it continues where it stopped.
@@ -65,6 +68,7 @@ for r in $(seq 1 "$REPEATS"); do
   for s in $SCENARIOS; do
     n=$((n + 1))
     label=$s; [ "$s" = "none" ] && label=clean
+    [ "$PROFILE" != "weave" ] && label=${label}_${PROFILE}
     name=${PREFIX}_${label}_r${r}
     csv=$RESULTS/$name.csv
     if [ -f "$csv" ] && [ "$(wc -l < "$csv")" -gt 1000 ]; then

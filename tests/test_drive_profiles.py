@@ -17,7 +17,7 @@ def test_stands_still_first_and_finishes(profile):
 def test_drive_is_long_enough_for_the_fault_window(profile):
     # faults are active 10-30 s after the first motion; the robot must still be moving at 31 s
     v, _ = command(profile, IDLE + 31.0)
-    assert v > 0.04
+    assert abs(v) > 0.04
 
 
 def test_weave_ends_facing_forward_and_stays_near_the_line():
@@ -32,3 +32,8 @@ def test_weave_ends_facing_forward_and_stays_near_the_line():
 def test_unknown_profile_is_refused():
     with pytest.raises(ValueError):
         command("zigzag", 0.0)
+
+
+def test_reverse_wall_drives_straight_backwards():
+    v, w = command("reverse_wall", IDLE + 10.0)
+    assert v == pytest.approx(-0.05) and w == 0.0

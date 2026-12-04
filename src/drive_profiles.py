@@ -14,6 +14,9 @@ motion) is always inside the drive.
             (A = 2 pi H / T). Two full periods during the drive, so it ends facing forward.
             Heading swings +-30 deg; the path dips at most ~0.2 m to one side (-y) and comes
             back, so turns are tested without going near the pillars.
+  reverse_wall  (Session 17) straight BACKWARDS at the same speed. From the TurtleBot3 world
+            start the robot reaches the wall behind it after a short way and keeps pushing:
+            the wheels turn but the robot does not move - a real, unplanned wheel slip.
 """
 import math
 
@@ -24,7 +27,7 @@ SPEED = 0.05        # m/s, as with teleop (w pressed 5 times)
 WEAVE_A = 0.15      # rad/s, peak turn rate of the weave (heading swing +-30 deg)
 WEAVE_T = 22.0      # s, one weave; DRIVE + 2 RAMP = 44 s = exactly two weaves
 
-PROFILES = ("straight", "weave")
+PROFILES = ("straight", "weave", "reverse_wall")
 
 
 def total_time():
@@ -43,6 +46,8 @@ def command(profile, t):
         return None
     scale = min(1.0, tau / RAMP, (end - tau) / RAMP)  # 0 -> 1 -> 0 (gentle start and stop)
     v = SPEED * scale
+    if profile == "reverse_wall":
+        v = -v
     w = 0.0
     if profile == "weave":
         # not scaled by the ramp: the heading must follow -H sin(...) exactly to end at 0

@@ -73,6 +73,8 @@ class FaultAwareEKF:
         self.scan_timeout = scan_timeout
         self.bias_hold = bias_hold
         self.bias_since = {F_GYRO_BIAS: None, F_WHEEL_BIAS: None}   # when the condition began
+        self.n_bv_resets = 0
+        self.scan_gap_handled = False   # Session 17: wheel-slip estimate reset once per LiDAR gap
         self.estimate_wheel_bias = estimate_wheel_bias
         # bookkeeping
         self.t = 0.0                               # filter time (sum of dt)
@@ -105,6 +107,7 @@ class FaultAwareEKF:
         self.P = F @ self.P @ F.T + np.diag(self.q * dt)
         self.t += dt
         self._track_bias()
+        self._handle_scan_gap()
 
     # ---------------- UPDATE with gate ----------------
     def _update(self, sensor, y, H, R, confirmed=False):
@@ -186,6 +189,7 @@ class FaultAwareEKF:
         y = np.array([x_meas - self.s[X], y_meas - self.s[Y],
                       wrap_angle(theta_meas - self.s[TH])])
         self.last_scan_t = self.t
+        self.scan_gap_handled = False
         return self._update("scan", y, H, R)
 
     # ---------------- FAULT REPORT ----------------
@@ -207,6 +211,24 @@ class FaultAwareEKF:
                 f |= F_SCAN_MISSING
         return f
 
+
+    def _handle_scan_gap(self):
+        """Session 17: when the LiDAR goes missing, drop an unconfirmed wheel-slip estimate.
+
+        Without the LiDAR, b_v cannot be checked any more. A small b_v that was never reported
+        as a fault is mostly noise and the LiDAR's own drift; applying it to the wheels for the
+        whole gap makes the position drift. So it is set back to 0 (its uncertainty is kept).
+        A confirmed wheel slip (flag already raised) is real and is kept.
+        """
+        if (not self.estimate_wheel_bias or self.scan_gap_handled or self.last_scan_t is None
+                or self.t - self.last_scan_t <= self.scan_timeout):
+            return
+        confirmed = (self.bias_since[F_WHEEL_BIAS] is not None
+                     and self.t - self.bias_since[F_WHEEL_BIAS] >= self.bias_hold)
+        if not confirmed:
+            self.s[BV] = 0.0
+            self.n_bv_resets += 1
+        self.scan_gap_handled = True
 
     def _track_bias(self):
         """Called every predict: remember since when each bias has looked like a fault."""

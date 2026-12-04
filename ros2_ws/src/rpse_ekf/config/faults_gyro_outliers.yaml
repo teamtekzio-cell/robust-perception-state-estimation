@@ -1,0 +1,12 @@
+# Session 17, two faults at once: gyro bias (0.05 rad/s) + outliers (5 % wheel 0.5 m/s, 5 % gyro 2 rad/s), 10-30 s
+fault_injector:
+  ros__parameters:
+    scenario: gyro_outliers
+    start: 10.0
+    end: 30.0
+    gyro_bias: 0.05
+    odom_outlier_prob: 0.05
+    odom_outlier_size: 0.5
+    gyro_outlier_prob: 0.05
+    gyro_outlier_size: 2.0
+    seed: 1
