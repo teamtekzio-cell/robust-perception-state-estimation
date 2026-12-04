@@ -1,0 +1,2 @@
+estimator,flag,flagged_s,false_alarm_s,delay_s,last_flag_after_end_s
+Fault-aware EKF fused,wheel slip,18.34,0.0,2.68,1.02

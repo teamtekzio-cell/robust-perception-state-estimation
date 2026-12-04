@@ -186,3 +186,31 @@ Heading RMSE, gyro bias: EKF 35.7°, FA 0.02°, EKF fused 10.8°, FA fused 0.44�
 Detection delay: gyro bias 0.66 s, outliers 0.08 s (gyro) / 0.74 s (wheels), scan missing 0.98 s, wheel slip 2.34 s. False alarms: 0 (none in the clean run). Outliers rejected: 53 wheel + 206 gyro = all injected, 0 re-syncs.
 
 **Limitations:** wheel slip not detectable without LiDAR (no other speed sensor); after the slip ends, b_v takes ~2 s to return to 0 (max error 3.9 cm, 1.7 s after the fault).
+
+## Session 16 – Repeated experiments with an auto-driver (4 December 2026)
+
+**Goal:** Replace single hand-driven runs with repeatable, unattended runs and report mean ± std.
+
+**What was built**
+- `src/drive_profiles.py`: scripted drives (straight, weave ±30°, 47 s, ~2 m); 6 tests.
+- `auto_driver` ROS node: drives the profile on /cmd_vel (Twist or TwistStamped, detected), stops and exits.
+- `scripts/run_batch.sh`: Gazebo + estimators + recorder + driver per run, then stops everything; skips finished runs.
+- Launch option `seed:=` (different random outliers per repeat).
+- `src/summarize_runs.py`: mean ± std tables, detection summary, bar chart.
+- Fix: fault-aware EKF bias flags must persist 0.5 s (`bias_hold`) — a 0.04 s false "gyro bias" appeared on the weave test run.
+
+**Batch:** 5 scenarios × 3 repeats (weave), 15 runs in 34 min, 2,431–2,569 rows each.
+
+**Results (mean ± std over 3 repeats)**
+
+| Scenario | EKF final (cm) | FA EKF final (cm) | EKF fused heading (°) | FA fused heading (°) |
+|---|---|---|---|---|
+| Clean | 0.12 ± 0.12 | 0.15 ± 0.09 | 0.14 | 0.17 |
+| Wheel slip | 92.96 ± 0.04 | 92.96 ± 0.03 | 0.39 | 0.44 |
+| Gyro bias | 101.17 ± 0.06 | 0.29 ± 0.05 | 9.88 | 0.56 |
+| Scan dropout | 0.07 ± 0.03 | 0.13 ± 0.06 | 0.26 | 0.36 |
+| Outliers | 20.35 ± 10.70 | 0.18 ± 0.04 | 2.66 | 0.19 |
+
+Detection: 3/3 in every expected case; 0 false alarms in 15 runs. Delay: outliers 0.13 s, scan missing 1.09 ± 0.11 s, gyro bias 1.15 ± 0.01 s, wheel slip (fused) 2.80 ± 0.12 s.
+
+**Costs / limitations:** FA heading on clean weave 0.13° vs 0.02°; FA fused position RMSE in scan dropout 1.83 vs 0.90 cm (likely: wheel-slip state absorbs LiDAR drift and applies it during the gap — to check in Session 17); wheel slip undetectable without LiDAR.
