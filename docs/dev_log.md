@@ -236,3 +236,18 @@ Detection: 3/3 in every expected case; 0 false alarms in 15 runs. Delay: outlier
 - Detection: all expected faults 3/3; delays gyro bias 1.15 s, outliers 0.15 s, scan missing ~1 s; 0 false alarms in 15 runs.
 
 **Wall collision (1 run):** robot tipped and spun ~200° against the wall; wheels reported no turning, gyro was right. The FA EKF blamed the gyro ("gyro bias" 31 s) and ended worse (180 cm, 79°) than the EKF (79 cm, 35°). Limitation: the FA EKF uses the wheels as the turn reference, so it cannot tell bad wheels from a biased gyro. Not repeated (chaotic, robot tipped). Future work: let the LiDAR or wheel-speed consistency decide which turn sensor is wrong.
+
+## Session 18 – Analysis: final tables and figures (5 December 2026)
+
+**Goal:** Turn Sessions 14–17 into the final results for the report.
+
+**Built:** `src/make_report_figures.py` → `report/tables/` (final error, heading, detection, headline) and `report/figures/` (fig1 final error without/with LiDAR, fig2 fused heading, fig3 detection delay, fig4 gyro-bias timeline). Uses the latest version per scenario: Session 16 (clean, wheel_slip, gyro_bias, outliers), Session 17 (scan_dropout, gyro_outliers, slip_dropout), Session 17g (gyro_dropout).
+
+**Headline (30 weave runs, 3 per scenario):**
+- 42/42 observable faults detected; 0 s false alarms.
+- Final error without LiDAR, EKF → FA EKF: gyro bias 101.2 → 0.29 cm; outliers 20.4 → 0.18 cm; gyro bias + outliers 120.6 → 0.38 cm; gyro bias + LiDAR gap 101.1 → 0.66 cm.
+- Heading with LiDAR (EKF fused / RL fused / FA fused): gyro bias 9.88 / 0.43 / 0.56°; outliers 2.66 / 0.57 / 0.19°; gyro bias + LiDAR gap 23.60 / 21.83 / 1.48°.
+- Detection delay: outliers ~0.14 s, scan missing ~1.0 s, gyro bias ~1.16 s, wheel slip 2.80 s.
+- No fault: EKF 0.12 cm, FA EKF 0.15 cm.
+
+**Limitations:** comparable to (not better than) robot_localization fused for gyro bias alone; ~0.13° heading cost while turning; wheel slip during a LiDAR gap not observable (~93 cm for all); wall collision (wrong wheels blamed on the gyro); results combine Session 16 and 17 versions.
